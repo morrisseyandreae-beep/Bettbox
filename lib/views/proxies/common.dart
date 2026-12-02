@@ -79,13 +79,22 @@ class DelayTestRequestPool {
       return pendingRequest;
     }
 
-    final request = action();
-    _pendingRequests[target] = request;
-    return request.whenComplete(() {
+    late final Future<Delay> request;
+    request = action().whenComplete(() {
       if (identical(_pendingRequests[target], request)) {
         _pendingRequests.remove(target);
       }
     });
+    _pendingRequests[target] = request;
+    return request;
+  }
+
+  /// 节点结果已经推送到界面时释放占位，让该节点可以立即单独重测。
+  /// 只有占位仍是 [request] 时才移除，避免误删后续发起的单节点请求。
+  void release(DelayTestTarget target, Future<Delay> request) {
+    if (identical(_pendingRequests[target], request)) {
+      _pendingRequests.remove(target);
+    }
   }
 
   void clear() => _pendingRequests.clear();
@@ -143,13 +152,18 @@ Future<Delay> _testProxyDelay(DelayTestTarget target) {
 }
 
 class _DelayProgressListener with AppMessageListener {
-  final Future<void> Function() onDelayUpdated;
+  final Future<void> Function()? onDelayUpdated;
+  final void Function(List<Delay> delays)? onDelaysCallback;
 
-  _DelayProgressListener(this.onDelayUpdated);
+  _DelayProgressListener({this.onDelayUpdated, this.onDelaysCallback});
 
   @override
   void onDelays(List<Delay> delays) {
-    unawaited(onDelayUpdated());
+    onDelaysCallback?.call(delays);
+    final callback = onDelayUpdated;
+    if (callback != null) {
+      unawaited(callback());
+    }
   }
 }
 
@@ -169,8 +183,25 @@ Future<void> _testProxyDelays(
       batch.add(target);
     }
   }
-  final listener = batch.isNotEmpty && onDelayUpdated != null
-      ? _DelayProgressListener(onDelayUpdated)
+  final batchRequests = <DelayTestTarget, Future<Delay>>{};
+  final listener = batch.isNotEmpty
+      ? _DelayProgressListener(
+          onDelayUpdated: onDelayUpdated,
+          onDelaysCallback: (delays) {
+            // 核心逐个节点推送结果时，这些节点在界面上已经完成测速，
+            // 立即释放请求池占位，让用户能像旧版一样点击数字重新测试。
+            for (final delay in delays) {
+              final target = DelayTestTarget(
+                name: delay.name,
+                url: delay.url,
+              );
+              final request = batchRequests[target];
+              if (request != null) {
+                _delayTestRequestPool.release(target, request);
+              }
+            }
+          },
+        )
       : null;
   if (listener != null) clashMessage.addListener(listener);
   try {
@@ -195,17 +226,24 @@ Future<void> _testProxyDelays(
             },
           );
       for (final target in batch) {
-        pending.add(
-          _delayTestRequestPool.run(target, () async {
-            final delay =
-                (await results)[target] ??
-                Delay(name: target.name, url: target.url, value: -1);
-            if (epoch == delayTestCoordinator.epoch) {
-              appController.setDelay(delay);
-            }
-            return delay;
-          }),
-        );
+        late final Future<Delay> request;
+        request = _delayTestRequestPool.run(target, () async {
+          final delay =
+              (await results)[target] ??
+              Delay(name: target.name, url: target.url, value: -1);
+          // 仅在批量结果仍是该节点最新请求时写回，避免覆盖
+          // 已由核心推送或用户手动重测得到的新延迟。
+          if (epoch == delayTestCoordinator.epoch &&
+              identical(
+                _delayTestRequestPool.pendingRequest(target),
+                request,
+              )) {
+            appController.setDelay(delay);
+          }
+          return delay;
+        });
+        batchRequests[target] = request;
+        pending.add(request);
       }
     }
     await Future.wait(pending);

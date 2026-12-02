@@ -153,4 +153,59 @@ void main() {
 
     expect({first, second}, hasLength(2));
   });
+
+  test('release frees a finished target so it can be retested', () async {
+    final pool = DelayTestRequestPool();
+    const target = DelayTestTarget(name: 'finished', url: 'u');
+    final first = Completer<Delay>();
+    var requestCount = 0;
+
+    final firstRequest = pool.run(target, () {
+      requestCount += 1;
+      return first.future;
+    });
+    expect(pool.pendingCount, 1);
+
+    // Simulates the core pushing this node's result: once released, tapping
+    // the delay text must start a fresh request immediately.
+    pool.release(target, firstRequest);
+    expect(pool.pendingCount, 0);
+
+    final second = pool.run(target, () async {
+      requestCount += 1;
+      return const Delay(name: 'finished', url: 'u', value: 42);
+    });
+    expect(requestCount, 2);
+    expect(pool.pendingCount, 1);
+
+    first.complete(const Delay(name: 'finished', url: 'u', value: 7));
+    expect((await firstRequest).value, 7);
+    expect((await second).value, 42);
+    expect(pool.pendingCount, 0);
+  });
+
+  test('release keeps the entry when the handle is stale', () async {
+    final pool = DelayTestRequestPool();
+    const target = DelayTestTarget(name: 'proxy', url: 'u');
+    final completer = Completer<Delay>();
+    var requestCount = 0;
+
+    final request = pool.run(target, () {
+      requestCount += 1;
+      return completer.future;
+    });
+    final deduplicated = pool.run(target, () {
+      requestCount += 1;
+      return Completer<Delay>().future;
+    });
+    expect(identical(request, deduplicated), isTrue);
+
+    pool.release(target, Completer<Delay>().future);
+    expect(pool.pendingCount, 1);
+
+    completer.complete(const Delay(name: 'proxy', url: 'u', value: 1));
+    expect((await request).value, 1);
+    expect(pool.pendingCount, 0);
+    expect(requestCount, 1);
+  });
 }
