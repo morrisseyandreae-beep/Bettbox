@@ -107,20 +107,32 @@ jobs:
           cache-key: flutter-android-${{ matrix.arch }}-${{ hashFiles('**/pubspec.lock') }}
           flutter-version-file: '.fvmrc'
 
-      - name: Setup temporary keystore
+      - name: Setup keystore
         shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          keytool -genkeypair -v \
-            -keystore android/app/keystore.jks \
-            -storetype JKS \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -alias bettbox \
-            -storepass bettbox -keypass bettbox \
-            -dname "CN=Bettbox, OU=Custom, O=Custom, L=NA, ST=NA, C=CN"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > android/app/keystore.jks
+          else
+            keytool -genkeypair -v \
+              -keystore android/app/keystore.jks \
+              -storetype JKS \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -alias bettbox \
+              -storepass bettbox -keypass bettbox \
+              -dname "CN=Bettbox, OU=Custom, O=Custom, L=NA, ST=NA, C=CN"
+            KEY_ALIAS=bettbox
+            STORE_PASSWORD=bettbox
+            KEY_PASSWORD=bettbox
+          fi
           {
-            echo "keyAlias=bettbox"
-            echo "storePassword=bettbox"
-            echo "keyPassword=bettbox"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyPassword=$KEY_PASSWORD"
           } >> android/local.properties
 
       - name: Build Android (${{ matrix.label }})
