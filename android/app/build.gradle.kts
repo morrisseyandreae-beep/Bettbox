@@ -26,7 +26,9 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.appshub.bettbox"
+        // 独立 applicationId，避免与官方 com.appshub.bettbox 覆盖安装/签名冲突，
+        // 从而可以与官方版本共存；namespace 保持原包路径以复用现有 Kotlin 源码。
+        applicationId = "io.github.morrisseyandreae.bettbox"
         minSdk = 24
         targetSdk = 36
         versionCode = flutter.versionCode
