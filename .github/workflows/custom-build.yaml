@@ -142,6 +142,19 @@ jobs:
           dart run build_runner build
           dart setup.dart android --arch ${{ matrix.arch }} --env stable
 
+      - name: Verify APK signature
+        shell: bash
+        run: |
+          APKSIGNER=$(ls "$ANDROID_SDK_ROOT"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "apksigner not found, skip"
+            exit 0
+          fi
+          for f in dist/*.apk; do
+            echo "== $f"
+            "$APKSIGNER" verify --print-certs "$f"
+          done
+
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
